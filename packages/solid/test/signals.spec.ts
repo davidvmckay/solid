@@ -19,8 +19,10 @@ import {
   useContext,
   getOwner,
   runWithOwner,
-  children
+  children,
+  startTransition
 } from "../src/index.js";
+import { getSuspenseContext } from "../src/reactive/signal.js";
 
 import "./MessageChannel";
 
@@ -811,6 +813,36 @@ describe("createSelector", () => {
         });
       });
     }));
+
+  test("selection made inside a transition", async () => {
+    // startTransition only creates a real Transition once a SuspenseContext exists
+    getSuspenseContext();
+
+    await createRoot(async () => {
+      const [s, set] = createSignal<number>(-1),
+        isSelected = createSelector<number, number>(s);
+      let count = 0;
+      const list = Array.from({ length: 3 }, (_, i) =>
+        createMemo(() => {
+          count++;
+          return isSelected(i) ? "selected" : "no";
+        })
+      );
+      expect(count).toBe(3);
+      expect(list[1]()).toBe("no");
+
+      count = 0;
+      await startTransition(() => set(1));
+      expect(count).toBe(1);
+      expect(list[1]()).toBe("selected");
+
+      count = 0;
+      await startTransition(() => set(2));
+      expect(count).toBe(2);
+      expect(list[1]()).toBe("no");
+      expect(list[2]()).toBe("selected");
+    });
+  });
 });
 
 describe("create and use context", () => {
@@ -887,6 +919,63 @@ describe("runWithOwner", () => {
     expect(cleanupRun).toBe(false);
     dispose();
     expect(cleanupRun).toBe(true);
+  });
+});
+
+describe("Missing observerSlots recovery", () => {
+  test("Disposing an observer recovers when a source has observers but null observerSlots", () => {
+    const [count, setCount] = createSignal(0);
+    let observer: any;
+    let effectRuns = 0;
+    const disposeBroken = createRoot(dispose => {
+      createComputed(() => {
+        observer = getOwner();
+        count();
+      });
+      return dispose;
+    });
+    createRoot(() => {
+      createEffect(() => {
+        count();
+        effectRuns++;
+      });
+    });
+    expect(effectRuns).toBe(1);
+    // Simulate the state left behind when readSignal's second array
+    // allocation fails: the source has observers but observerSlots is null.
+    observer.sources[0].observerSlots = null;
+    expect(() => disposeBroken()).not.toThrow();
+    // The surviving observer is still subscribed: writes still reach it.
+    setCount(1);
+    expect(effectRuns).toBe(2);
+  });
+
+  test("Reading a source with null observerSlots recovers instead of throwing", () => {
+    const [count, setCount] = createSignal(0);
+    let observer: any;
+    let runs = 0;
+    const disposeBroken = createRoot(dispose => {
+      createComputed(() => {
+        observer = getOwner();
+        count();
+      });
+      return dispose;
+    });
+    observer.sources[0].observerSlots = null;
+    // A new subscription must not throw on observerSlots.push().
+    expect(() =>
+      createRoot(() => {
+        createComputed(() => {
+          count();
+          runs++;
+        });
+      })
+    ).not.toThrow();
+    expect(runs).toBe(1);
+    expect(() => disposeBroken()).not.toThrow();
+    // The new observer is still subscribed after the broken one is disposed.
+    setCount(1);
+    expect(runs).toBe(2);
   });
 });
 

@@ -169,7 +169,7 @@ export function createRoot<T>(fn: RootFunction<T>, detachedOwner?: typeof Owner)
               throw new Error("Dispose method must be an explicit argument to createRoot function");
             })
         : fn
-      : () => fn(() => untrack(() => cleanNode(root)));
+      : () => fn(createDisposer(root));
 
   if (IS_DEV) DevHooks.afterCreateOwner && DevHooks.afterCreateOwner(root);
 
@@ -182,6 +182,13 @@ export function createRoot<T>(fn: RootFunction<T>, detachedOwner?: typeof Owner)
     Listener = listener;
     Owner = owner;
   }
+}
+
+// Created outside createRoot so the dispose function does not share its scope,
+// which holds `fn`: whoever keeps the dispose function would keep `fn` and
+// everything it closes over (e.g. the list a mapArray row was created from).
+function createDisposer(root: Owner) {
+  return () => untrack(() => cleanNode(root));
 }
 
 export type Accessor<T> = () => T;
@@ -378,7 +385,7 @@ export function createEffect<Next, Init>(
  *   options?: { name?: string }
  * ): (fn: () => void) => void;
  * ```
- * @param invalidated a function that is called when tracked function is invalidated.
+ * @param onInvalidate a function that is called when tracked function is invalidated.
  * @param options allows to set a name in dev mode for debugging purposes
  *
  * @description https://docs.solidjs.com/reference/secondary-primitives/create-reaction
@@ -778,11 +785,11 @@ export interface DeferredOptions<T> {
  * Creates a reactive computation that only runs and notifies the reactive context when the browser is idle
  * ```typescript
  * export function createDeferred<T>(
- *   fn: (v: T) => T,
+ *   source: () => T,
  *   options?: { timeoutMs?: number, name?: string, equals?: false | ((prev: T, next: T) => boolean) }
- * ): () => T);
+ * ): () => T;
  * ```
- * @param fn a function that receives its previous or the initial value, if set, and returns a new value used to react on a computation
+ * @param source the accessor whose value is deferred until the browser is idle
  * @param options allows to set the timeout in milliseconds, use a custom comparison function and set a name in dev mode for debugging purposes
  *
  * @description https://docs.solidjs.com/reference/secondary-primitives/create-deferred
@@ -851,7 +858,8 @@ export function createSelector<T, U = T>(
       for (const [key, val] of subs.entries())
         if (fn(key, v) !== fn(key, p!)) {
           for (const c of val.values()) {
-            c.state = STALE;
+            if (Transition && Transition.running) c.tState = STALE;
+            else c.state = STALE;
             if (c.pure) Updates!.push(c);
             else Effects!.push(c);
           }
@@ -1298,6 +1306,25 @@ export function enableExternalSource(
 }
 
 // Internal
+
+// Rebuild a source's `observerSlots` from its observers' back-pointers.
+// A source can end up with observers but no (or out-of-sync) slots when an
+// array allocation fails midway through `readSignal` (see #4680); without
+// this, `cleanNode` and a later `readSignal` throw on the missing array.
+// Each observer subscribes to a source at most once, so the slot for
+// `observers[i]` is the index of the source in that observer's `sources`.
+function repairObserverSlots(source: SignalState<any> | Memo<any>) {
+  source.observerSlots = source.observers!.map((observer, slot) => {
+    const sources = observer.sources;
+    if (!sources) return -1;
+    for (let i = sources.length - 1; i >= 0; i--) {
+      if (sources[i] === source && observer.sourceSlots && observer.sourceSlots[i] === slot)
+        return i;
+    }
+    return sources.lastIndexOf(source);
+  });
+}
+
 export function readSignal(this: SignalState<any> | Memo<any>) {
   const runningTransition = Transition && Transition.running;
   if (
@@ -1318,16 +1345,28 @@ export function readSignal(this: SignalState<any> | Memo<any>) {
     if (!observers || observers[observers.length - 1] !== Listener) {
       const sSlot = observers ? observers.length : 0;
       if (!Listener.sources) {
-        Listener.sources = [this];
-        Listener.sourceSlots = [sSlot];
+        // Build both arrays before assigning either, so an allocation
+        // failure cannot leave `sources` set while `sourceSlots` is null.
+        const sources = [this];
+        const sourceSlots = [sSlot];
+        Listener.sources = sources;
+        Listener.sourceSlots = sourceSlots;
       } else {
         Listener.sources.push(this);
         Listener.sourceSlots!.push(sSlot);
       }
       if (!observers) {
-        this.observers = [Listener];
-        this.observerSlots = [Listener.sources.length - 1];
+        // Build both arrays before assigning either, so an allocation
+        // failure cannot leave `observers` set while `observerSlots` is null.
+        const newObservers = [Listener];
+        const newObserverSlots = [Listener.sources.length - 1];
+        this.observers = newObservers;
+        this.observerSlots = newObserverSlots;
       } else {
+        // The slot array may be missing or out of sync if an earlier
+        // allocation failed; rebuild it from the back-pointers first.
+        if (!this.observerSlots || this.observerSlots.length !== observers.length)
+          repairObserverSlots(this);
         observers.push(Listener);
         this.observerSlots!.push(Listener.sources.length - 1);
       }
@@ -1376,7 +1415,7 @@ export function writeSignal(node: SignalState<any> | Memo<any>, value: any, isCo
 
 function updateComputation(node: Computation<any>) {
   if (!node.fn) return;
-  cleanNode(node);
+  cleanNode(node, true);
   const time = ExecCount;
   runComputation(
     node,
@@ -1409,11 +1448,11 @@ function runComputation(node: Computation<any>, value: any, time: number) {
     if (node.pure) {
       if (Transition && Transition.running) {
         node.tState = STALE;
-        (node as Memo<any>).tOwned && (node as Memo<any>).tOwned!.forEach(cleanNode);
+        (node as Memo<any>).tOwned && (node as Memo<any>).tOwned!.forEach(n => cleanNode(n));
         (node as Memo<any>).tOwned = undefined;
       } else {
         node.state = STALE;
-        node.owned && node.owned.forEach(cleanNode);
+        node.owned && node.owned.forEach(n => cleanNode(n));
         node.owned = null;
       }
     }
@@ -1486,11 +1525,20 @@ function createComputation<Next, Init = unknown>(
     const ordinary = ExternalSourceConfig.factory(sourceFn, trigger);
     onCleanup(() => ordinary.dispose());
     let inTransition: ExternalSource | undefined;
+    let trackedOrdinary = false;
     const triggerInTransition: () => void = () =>
       startTransition(trigger).then(() => {
         if (inTransition) {
           inTransition.dispose();
           inTransition = undefined;
+          // A computation created while a transition was running only ever
+          // tracked the transition-scoped source, so its ordinary source has no
+          // recorded dependencies. Now that the transition is over, re-trigger
+          // once so the computation runs through `ordinary` again and
+          // re-subscribes; otherwise it would never receive further external
+          // updates. If the computation was disposed in the meantime this is a
+          // no-op because it is no longer an observer of `track`.
+          if (!trackedOrdinary) trigger();
         }
       });
     c.fn = x => {
@@ -1500,6 +1548,7 @@ function createComputation<Next, Init = unknown>(
           inTransition = ExternalSourceConfig!.factory(sourceFn, triggerInTransition);
         return inTransition.track(x);
       }
+      trackedOrdinary = true;
       return ordinary.track(x);
     };
   }
@@ -1686,7 +1735,14 @@ function markDownstream(node: Memo<any>) {
   }
 }
 
-function cleanNode(node: Owner) {
+function releaseTransitionSource(node: SignalState<any> | Memo<any> | Owner) {
+  if (Transition && Transition.sources.has(node as SignalState<any>)) {
+    Transition.sources.delete(node as SignalState<any>);
+    delete (node as SignalState<any>).tValue;
+  }
+}
+
+function cleanNode(node: Owner, recompute?: boolean) {
   let i;
   if ((node as Computation<any>).sources) {
     while ((node as Computation<any>).sources!.length) {
@@ -1694,6 +1750,8 @@ function cleanNode(node: Owner) {
         index = (node as Computation<any>).sourceSlots!.pop()!,
         obs = source.observers;
       if (obs && obs.length) {
+        if (!source.observerSlots || source.observerSlots.length !== obs.length)
+          repairObserverSlots(source);
         const n = obs.pop()!,
           s = source.observerSlots!.pop()!;
         if (index < obs.length) {
@@ -1702,6 +1760,9 @@ function cleanNode(node: Owner) {
           source.observerSlots![index] = s;
         }
       }
+      // Drop unobserved transition copies so removed store leaves do not
+      // accumulate on a long-lived pending Suspense transition (#4728).
+      if (!recompute && (!obs || !obs.length) && Transition) releaseTransitionSource(source);
     }
   }
 
@@ -1716,6 +1777,10 @@ function cleanNode(node: Owner) {
     for (i = node.owned.length - 1; i >= 0; i--) cleanNode(node.owned[i]);
     node.owned = null;
   }
+  // Permanent disposal must drop Transition.sources entries. Recompute must not:
+  // when the transition is paused (!running), cleanNode skips the pure/reset
+  // branch above and would otherwise clear tValue before runComputation (#4728).
+  if (!recompute) releaseTransitionSource(node);
 
   if (node.cleanups) {
     for (i = node.cleanups.length - 1; i >= 0; i--) node.cleanups[i]();
@@ -1730,6 +1795,7 @@ function reset(node: Computation<any>, top?: boolean) {
   if (!top) {
     node.tState = 0;
     Transition!.disposed.add(node);
+    releaseTransitionSource(node);
   }
   if (node.owned) {
     for (let i = 0; i < node.owned.length; i++) reset(node.owned[i]);

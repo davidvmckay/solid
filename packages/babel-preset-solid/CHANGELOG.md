@@ -1,5 +1,42 @@
 # babel-preset-solid
 
+## 1.9.19
+
+### Patch Changes
+
+- 9f4460c: Update DOM Expressions to 0.40.14. The server build now escapes `<style>` and `<script>` children inside MathML (#4704), and string literals in a ternary branch, after `&&`, or returned from a function child (#4710).
+- Updated dependencies [965e5a5]
+- Updated dependencies [64010be]
+- Updated dependencies
+- Updated dependencies [f24b303]
+- Updated dependencies [08c4a36]
+- Updated dependencies [d4245ab]
+- Updated dependencies [176c651]
+- Updated dependencies [ed991e9]
+- Updated dependencies [9f4460c]
+  - solid-js@1.9.19
+
+## 1.9.16
+
+### Patch Changes
+
+- 37a9d35: Update DOM Expressions to 0.40.11 and seroval to 1.6.8. This picks up the seroval security fixes (CVE-2026-104846, CVE-2026-104845), streamed hydration roots keeping ownership of their container, SSR serialization of camelCase boolean properties like `readOnly`, releasing delegated events so Chromium doesn't retain detached DOM trees, universal renderer placeholder replacement, and raw-text `<style>`/`<script>` children in DOM templates.
+- Updated dependencies [e341da9]
+- Updated dependencies [37a9d35]
+  - solid-js@1.9.16
+
+## 1.9.15
+
+### Patch Changes
+
+- 954b968: Update DOM Expressions to 0.40.10. This picks up SSR attribute coercion and template-literal quote escaping, nullish `value`/`defaultValue` on spread inputs, the SSR `!!` wrap for component-prop conditionals, and opt-in `omitServerOnlyTemplates`.
+- Updated dependencies [5086b27]
+- Updated dependencies [c6aa672]
+- Updated dependencies [7700341]
+- Updated dependencies [59649bc]
+- Updated dependencies [954b968]
+  - solid-js@1.9.15
+
 ## 1.9.12
 
 ### Patch Changes

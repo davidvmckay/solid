@@ -1,5 +1,60 @@
 # test-integration
 
+## 1.9.19
+
+### Patch Changes
+
+- Updated dependencies [965e5a5]
+- Updated dependencies [64010be]
+- Updated dependencies
+- Updated dependencies [f24b303]
+- Updated dependencies [08c4a36]
+- Updated dependencies [d4245ab]
+- Updated dependencies [176c651]
+- Updated dependencies [ed991e9]
+- Updated dependencies [9f4460c]
+  - solid-js@1.9.19
+  - babel-preset-solid@1.9.19
+
+## 1.9.18
+
+### Patch Changes
+
+- Updated dependencies [458a0b6]
+- Updated dependencies [fb50357]
+- Updated dependencies [8220215]
+- Updated dependencies [63210b7]
+- Updated dependencies [d95127c]
+  - solid-js@1.9.18
+
+## 1.9.17
+
+### Patch Changes
+
+- Updated dependencies [1f99069]
+  - solid-js@1.9.17
+
+## 1.9.16
+
+### Patch Changes
+
+- Updated dependencies [e341da9]
+- Updated dependencies [37a9d35]
+  - solid-js@1.9.16
+  - babel-preset-solid@1.9.16
+
+## 1.9.15
+
+### Patch Changes
+
+- Updated dependencies [5086b27]
+- Updated dependencies [c6aa672]
+- Updated dependencies [7700341]
+- Updated dependencies [59649bc]
+- Updated dependencies [954b968]
+  - solid-js@1.9.15
+  - babel-preset-solid@1.9.15
+
 ## 1.9.14
 
 ### Patch Changes

@@ -1,5 +1,52 @@
 # solid-js
 
+## 1.9.19
+
+### Patch Changes
+
+- 965e5a5: Initialize an empty server store when the initial value is omitted or undefined.
+- 64010be: Release disposed transition sources during a pending Suspense transition so keyed store reconciles cannot retain unbounded memory.
+- Recover when a source has observers but no `observerSlots`, which an allocation failure in the middle of a subscription could leave behind, instead of throwing in `cleanNode` (#4680).
+- f24b303: Preserve own and derived class property descriptors when wrapping instances with `createMutable`.
+- 08c4a36: Support null-prototype objects in server store producers, reconciliation, and nested partial updates.
+- d4245ab: Read the `when` prop of `<Show>` once per server render instead of twice
+- 176c651: Resolve nested arrays and accessors in Switch children on the server.
+- ed991e9: Preserve reconciled client array length when trailing entries are undefined or missing.
+- 9f4460c: Update DOM Expressions to 0.40.14. The server build now escapes `<style>` and `<script>` children inside MathML (#4704), and string literals in a ternary branch, after `&&`, or returned from a function child (#4710).
+
+## 1.9.18
+
+### Patch Changes
+
+- 458a0b6: Raise the `seroval` dependency to `~1.6.11`.
+- fb50357: Stop a `createRoot` dispose function from retaining the root's `fn`. The dispose function shared `createRoot`'s scope, so holding it kept `fn` and everything `fn` closes over alive: every `mapArray`/`indexArray` row (and so every `<For>`/`<Index>` row) kept the list it was created from, including items later removed from it.
+- 8220215: Fix `lazy()` rendering nothing, or the Suspense fallback, when an already-loaded component is mounted again. Disposing an instance still releases the shared resource while its import is in flight or has failed, so that load can be collected and retried, but a resolved module stays cached and the next mount renders synchronously.
+- 63210b7: Preserve the target array length when reconciling stores on the server.
+- d95127c: Update DOM Expressions to 0.40.13. The universal renderer's spread now clears properties whose keys are removed, calling `setProperty(node, name, undefined, prev)`, and SVG `<radialGradient>` accepts `fr`.
+
+## 1.9.17
+
+### Patch Changes
+
+- 1f99069: Update DOM Expressions to 0.40.12. SSR validates dynamic attribute and tag names, and escapes class and style names.
+
+## 1.9.16
+
+### Patch Changes
+
+- e341da9: Fix a nested `<Suspense>` on the server resolving with children from a render its parent `<Suspense>` had already discarded. The boundary now always completes from its latest render, and a fragment left pending by an earlier render is settled when a re-render resolves inline, so `renderToStringAsync`/`renderToStream` no longer hang or stream stale content.
+- 37a9d35: Update DOM Expressions to 0.40.11 and seroval to 1.6.8. This picks up the seroval security fixes (CVE-2026-104846, CVE-2026-104845), streamed hydration roots keeping ownership of their container, SSR serialization of camelCase boolean properties like `readOnly`, releasing delegated events so Chromium doesn't retain detached DOM trees, universal renderer placeholder replacement, and raw-text `<style>`/`<script>` children in DOM templates.
+
+## 1.9.15
+
+### Patch Changes
+
+- 5086b27: Make `createSelector` transition-aware. Subscribers were marked stale on `state` even when a transition was running, so a selector driving `<Show>` or `classList` stayed stale after the first `startTransition` update (router navigations, SolidStart + Suspense).
+- c6aa672: Re-subscribe `enableExternalSource` computations to the ordinary source after a transition. A computation created while a transition was running only tracked the transition-scoped source; once that source was disposed, later external updates were lost.
+- 7700341: Handle rejected module promises in `lazy()`. A failed chunk used to leave the server Suspense `_loading` flag set forever (`renderToStream` never ended, `renderToStringAsync` never resolved) and pin the client hydration `sharedConfig.count`, so the error never reached an `ErrorBoundary`. The rejection is now surfaced to the nearest boundary, and the cached promise is cleared so a later `preload()` or request can retry the import.
+- 59649bc: Make the `splitProps` proxy path honor first-match key ownership. A key listed in two groups leaked into the later group for stores and component props (`get`, `in`, `Object.keys`, spread), while the plain-object path already assigned it to the first group only.
+- 954b968: Update DOM Expressions to 0.40.10. This picks up SSR attribute coercion and template-literal quote escaping, nullish `value`/`defaultValue` on spread inputs, the SSR `!!` wrap for component-prop conditionals, and opt-in `omitServerOnlyTemplates`.
+
 ## 1.9.14
 
 ### Patch Changes

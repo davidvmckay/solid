@@ -18,10 +18,11 @@ export type {
 export const $RAW = Symbol("state-raw");
 
 export function isWrappable(obj: any) {
+  let proto;
   return (
     obj != null &&
     typeof obj === "object" &&
-    (Object.getPrototypeOf(obj) === Object.prototype || Array.isArray(obj))
+    (!(proto = Object.getPrototypeOf(obj)) || proto === Object.prototype || Array.isArray(obj))
   );
 }
 
@@ -115,7 +116,7 @@ export function updatePath(current: any, path: any[], traversed: PropertyKey[] =
   } else setProperty(current, part, value);
 }
 
-export function createStore<T>(state: T | Store<T>): StoreReturn<T> {
+export function createStore<T = {}>(state: T | Store<T> = {} as T): StoreReturn<T> {
   const isArray = Array.isArray(state);
   function setStore(...args: any[]): void {
     isArray && args.length === 1 ? updateArray(state, args[0]) : updatePath(state, args);
@@ -153,6 +154,7 @@ export function reconcile<T extends U, U extends object>(
     for (let i = 0, len = previousKeys.length; i < len; i++) {
       if (value[previousKeys[i]] === undefined) setProperty(state, previousKeys[i], undefined);
     }
+    if (Array.isArray(state) && Array.isArray(value)) setProperty(state, "length", value.length);
     return state as T;
   };
 }

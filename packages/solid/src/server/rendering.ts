@@ -7,6 +7,7 @@ import {
   createMemo,
   createOwner,
   Owner,
+  resolveChildren,
   runWithOwner,
   Setter,
   Signal,
@@ -302,9 +303,10 @@ export function Show<T>(props: {
   children: string | ((item: NonNullable<T> | Accessor<NonNullable<T>>) => string);
 }): string {
   let c: string | ((item: NonNullable<T> | Accessor<NonNullable<T>>) => string);
-  return props.when
+  const w = props.when;
+  return w
     ? typeof (c = props.children) === "function" && c.length > 0
-      ? c(props.keyed ? props.when! : () => props.when as any)
+      ? c(props.keyed ? w! : () => w as any)
       : (c as string)
     : props.fallback || "";
 }
@@ -313,7 +315,7 @@ export function Switch(props: {
   fallback?: string;
   children: MatchProps<unknown> | MatchProps<unknown>[];
 }) {
-  let conditions = props.children;
+  let conditions = resolveChildren(props.children) as MatchProps<unknown> | MatchProps<unknown>[];
   Array.isArray(conditions) || (conditions = [conditions]);
 
   for (let i = 0; i < conditions.length; i++) {
@@ -383,6 +385,7 @@ export interface Resource<T> {
 type SuspenseContextType = {
   resources: Map<string, { _loading: boolean; error: any }>;
   completed: () => void;
+  done?: (html?: string, error?: any) => boolean;
 };
 
 export type ResourceActions<T> = { mutate: Setter<T>; refetch: (info?: unknown) => void };
@@ -556,12 +559,19 @@ export function createResource<T, S>(
 export function lazy<T extends Component<any>>(
   fn: () => Promise<{ default: T }>
 ): T & { preload: () => Promise<{ default: T }> } {
-  let p: Promise<{ default: T }> & { resolved?: T };
+  type LazyPromise = Promise<{ default: T }> & { resolved?: T; error?: any };
+  let p: LazyPromise | undefined;
   let load = (id?: string) => {
     if (!p) {
-      p = fn();
-      p.then(mod => (p.resolved = mod.default));
-      if (id) sharedConfig.context!.lazy[id] = p;
+      const cur = (p = fn() as LazyPromise);
+      cur.then(
+        mod => (cur.resolved = mod.default),
+        err => {
+          cur.error = castError(err);
+          if (p === cur) p = undefined;
+        }
+      );
+      if (id) sharedConfig.context!.lazy[id] = cur;
     }
     return p;
   };
@@ -570,22 +580,28 @@ export function lazy<T extends Component<any>>(
     preload?: () => Promise<{ default: T }>;
   } = props => {
     const id = sharedConfig.context!.id;
-    let ref = sharedConfig.context!.lazy[id];
-    if (ref) p = ref;
-    else load(id);
-    if (p.resolved) return p.resolved(props);
+    const current = (sharedConfig.context!.lazy[id] || load(id)!) as LazyPromise;
+    if (current.resolved) return current.resolved(props);
+    if (current.error) throw current.error;
     const ctx = useContext(SuspenseContext);
-    const track = { _loading: true, error: undefined };
+    const track = { _loading: true, error: undefined as any };
     if (ctx) {
       ctx.resources.set(id, track);
       contexts.add(ctx);
     }
     if (sharedConfig.context!.async) {
       sharedConfig.context!.block(
-        p.then(() => {
-          track._loading = false;
-          notifySuspense(contexts);
-        })
+        current.then(
+          () => {
+            track._loading = false;
+            notifySuspense(contexts);
+          },
+          err => {
+            track._loading = false;
+            track.error = castError(err);
+            notifySuspense(contexts);
+          }
+        )
       );
     }
     return "";
@@ -660,24 +676,20 @@ export function SuspenseList(props: {
 }
 
 export function Suspense(props: { fallback?: string; children: string }) {
-  let done: undefined | ((html?: string, error?: any) => boolean);
   const ctx = sharedConfig.context!;
   const id = sharedConfig.getContextId();
   const o = createOwner();
+  // A parent boundary can re-render this one while it is pending. The state is shared across
+  // those renders, so it must always complete from the latest render's children.
   const value: SuspenseContextType =
     ctx.suspense[id] ||
     (ctx.suspense[id] = {
       resources: new Map<string, { _loading: boolean; error: any }>(),
-      completed: () => {
-        const res = runSuspense();
-        if (suspenseComplete(value)) {
-          done!(resolveSSRNode(escape(res)));
-        }
-      }
+      completed: () => {}
     });
 
   function suspenseError(err: Error) {
-    if (!done || !done(undefined, err)) {
+    if (!value.done || !value.done(undefined, err)) {
       runWithOwner(o.owner!, () => {
         throw err;
       });
@@ -701,10 +713,20 @@ export function Suspense(props: { fallback?: string; children: string }) {
   // never suspended
   if (suspenseComplete(value)) {
     delete ctx.suspense[id];
+    value.completed = () => {};
+    // an earlier render of this boundary may have left its fragment pending
+    if (value.done) value.done(resolveSSRNode(escape(res)));
     return res;
   }
 
-  done = ctx.async ? ctx.registerFragment(id) : undefined;
+  value.completed = () => {
+    const res = runSuspense();
+    if (suspenseComplete(value)) {
+      value.completed = () => {};
+      value.done!(resolveSSRNode(escape(res)));
+    }
+  };
+  if (ctx.async) value.done = ctx.registerFragment(id);
   return catchError(() => {
     if (ctx.async) {
       setHydrateContext({ ...ctx, count: 0, id: ctx.id + "0F", noHydrate: true });
